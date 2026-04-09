@@ -1,0 +1,149 @@
+package com.example.fraud.rules;
+
+import com.example.fraud.model.Transaction;
+import com.example.fraud.model.FraudAlert;
+import java.math.BigDecimal;
+
+/*
+ * fraud-detection.drl
+ *
+ * Core single-transaction fraud rules. Each rule fires independently —
+ * scores are cumulative. Thresholds here are illustrative; tune to your
+ * real population distributions.
+ *
+ * Rule anatomy:
+ *   when  — pattern matching against facts in the KieSession
+ *   then  — actions to take (mutating the alert, retracting facts, etc.)
+ */
+
+// ---------------------------------------------------------------------------
+// Rule 1: Large single transaction
+// ---------------------------------------------------------------------------
+rule "Large Transaction Amount"
+    salience 10           // higher salience fires first (useful for short-circuit guards)
+    when
+        $tx : Transaction(amount > 5000)
+        $alert : FraudAlert(transactionId == $tx.transactionId)
+    then
+        $alert.addRule("LARGE_AMOUNT", 20);
+        update($alert);   // tell Drools the fact changed so dependent rules can react
+end
+
+// ---------------------------------------------------------------------------
+// Rule 2: Very large — escalate further
+// ---------------------------------------------------------------------------
+rule "Very Large Transaction Amount"
+    salience 10
+    when
+        $tx : Transaction(amount > 15000)
+        $alert : FraudAlert(transactionId == $tx.transactionId)
+    then
+        $alert.addRule("VERY_LARGE_AMOUNT", 30);
+        update($alert);
+end
+
+// ---------------------------------------------------------------------------
+// Rule 3: Card-not-present + large amount (e-commerce fraud pattern)
+// ---------------------------------------------------------------------------
+rule "Card Not Present High Value"
+    when
+        $tx : Transaction(
+            channel == "CARD_NOT_PRESENT",
+            amount > 2000
+        )
+        $alert : FraudAlert(transactionId == $tx.transactionId)
+    then
+        $alert.addRule("CNP_HIGH_VALUE", 25);
+        update($alert);
+end
+
+// ---------------------------------------------------------------------------
+// Rule 4: Geographic anomaly — transaction country differs from home country
+// ---------------------------------------------------------------------------
+rule "Geographic Anomaly"
+    when
+        $tx : Transaction(
+            originCountry != null,
+            accountHomeCountry != null,
+            originCountry != accountHomeCountry
+        )
+        $alert : FraudAlert(transactionId == $tx.transactionId)
+    then
+        $alert.addRule("GEO_ANOMALY", 20);
+        update($alert);
+end
+
+// ---------------------------------------------------------------------------
+// Rule 5: Geographic anomaly + high value — combined pattern is worse
+// ---------------------------------------------------------------------------
+rule "Geographic Anomaly with High Value"
+    when
+        $tx : Transaction(
+            originCountry != null,
+            accountHomeCountry != null,
+            originCountry != accountHomeCountry,
+            amount > 1000
+        )
+        $alert : FraudAlert(transactionId == $tx.transactionId)
+    then
+        $alert.addRule("GEO_ANOMALY_HIGH_VALUE", 15);   // additive on top of GEO_ANOMALY
+        update($alert);
+end
+
+// ---------------------------------------------------------------------------
+// Rule 6: Unknown device — first-time device fingerprint for the account
+// ---------------------------------------------------------------------------
+rule "Unknown Device"
+    when
+        $tx : Transaction(knownDevice == false)
+        $alert : FraudAlert(transactionId == $tx.transactionId)
+    then
+        $alert.addRule("UNKNOWN_DEVICE", 15);
+        update($alert);
+end
+
+// ---------------------------------------------------------------------------
+// Rule 7: Unknown device + card-not-present = classic ATO setup
+// ---------------------------------------------------------------------------
+rule "Unknown Device Card Not Present"
+    when
+        $tx : Transaction(
+            knownDevice == false,
+            channel == "CARD_NOT_PRESENT"
+        )
+        $alert : FraudAlert(transactionId == $tx.transactionId)
+    then
+        $alert.addRule("UNKNOWN_DEVICE_CNP", 20);
+        update($alert);
+end
+
+// ---------------------------------------------------------------------------
+// Rule 8: High-risk merchant category
+// ---------------------------------------------------------------------------
+rule "High Risk Merchant Category"
+    when
+        $tx : Transaction(
+            merchantCategory != null,
+            merchantCategory in ("GAMBLING", "CRYPTOCURRENCY", "WIRE_TRANSFER", "MONEY_ORDER")
+        )
+        $alert : FraudAlert(transactionId == $tx.transactionId)
+    then
+        $alert.addRule("HIGH_RISK_MCC", 20);
+        update($alert);
+end
+
+// ---------------------------------------------------------------------------
+// Rule 9: High-risk MCC + unknown device
+// ---------------------------------------------------------------------------
+rule "High Risk Merchant Unknown Device"
+    when
+        $tx : Transaction(
+            knownDevice == false,
+            merchantCategory != null,
+            merchantCategory in ("GAMBLING", "CRYPTOCURRENCY", "WIRE_TRANSFER", "MONEY_ORDER")
+        )
+        $alert : FraudAlert(transactionId == $tx.transactionId)
+    then
+        $alert.addRule("HIGH_RISK_MCC_UNKNOWN_DEVICE", 15);
+        update($alert);
+end

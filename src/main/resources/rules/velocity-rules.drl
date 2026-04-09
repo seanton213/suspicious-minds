@@ -1,0 +1,69 @@
+package com.example.fraud.rules;
+
+import com.example.fraud.model.Transaction;
+import com.example.fraud.model.FraudAlert;
+
+/*
+ * velocity-rules.drl
+ *
+ * Velocity checks — how many transactions are happening in a short window.
+ * In production, recentTransactionCount would be populated by a Redis
+ * counter keyed on accountId with a sliding TTL window before the payload
+ * reaches this engine.
+ */
+
+// ---------------------------------------------------------------------------
+// Rule: Moderate velocity — card testing pattern
+// ---------------------------------------------------------------------------
+rule "Moderate Transaction Velocity"
+    when
+        $tx : Transaction(recentTransactionCount >= 5)
+        $alert : FraudAlert(transactionId == $tx.transactionId)
+    then
+        $alert.addRule("VELOCITY_MODERATE", 20);
+        update($alert);
+end
+
+// ---------------------------------------------------------------------------
+// Rule: High velocity — likely automated / scripted attack
+// ---------------------------------------------------------------------------
+rule "High Transaction Velocity"
+    when
+        $tx : Transaction(recentTransactionCount >= 10)
+        $alert : FraudAlert(transactionId == $tx.transactionId)
+    then
+        $alert.addRule("VELOCITY_HIGH", 30);
+        update($alert);
+end
+
+// ---------------------------------------------------------------------------
+// Rule: High velocity + card-not-present = classic carding attack
+// ---------------------------------------------------------------------------
+rule "High Velocity Card Not Present"
+    when
+        $tx : Transaction(
+            recentTransactionCount >= 5,
+            channel == "CARD_NOT_PRESENT"
+        )
+        $alert : FraudAlert(transactionId == $tx.transactionId)
+    then
+        $alert.addRule("VELOCITY_CNP", 25);
+        update($alert);
+end
+
+// ---------------------------------------------------------------------------
+// Rule: Velocity + geo anomaly — automated cross-border probing
+// ---------------------------------------------------------------------------
+rule "High Velocity Geographic Anomaly"
+    when
+        $tx : Transaction(
+            recentTransactionCount >= 5,
+            originCountry != null,
+            accountHomeCountry != null,
+            originCountry != accountHomeCountry
+        )
+        $alert : FraudAlert(transactionId == $tx.transactionId)
+    then
+        $alert.addRule("VELOCITY_GEO_ANOMALY", 20);
+        update($alert);
+end
